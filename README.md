@@ -6,7 +6,7 @@ Ce fork suit [Scrob officiel](https://github.com/ellite/scrob) et y ajoute :
 
 - **Historique Bingebase automatique** : envoi périodique avec un intervalle configurable, notamment toutes les heures.
 - **Suivi des envois Bingebase** : comptage des réussites et des échecs ; envoi manuel de l’historique possible même lorsque le scrobbling en direct est désactivé.
-- **Mises à jour officielles automatiques** : vérification quotidienne, tests avant fusion et publication Docker. Les différences CRLF/LF sont normalisées lors des fusions. Un conflit de code ou un contrôle en échec bloque la publication. La branche officielle est intégrée avec son historique Git pour conserver les ajouts du fork sans rejouer les anciennes mises à jour.
+- **Mises à jour officielles automatiques** : vérification quotidienne, tests avant fusion et publication Docker. Les différences CRLF/LF sont normalisées lors des fusions. Une vérification sans changement se termine sans préparer l’environnement de tests. Un conflit de code ou un contrôle en échec bloque la publication. La branche officielle est intégrée avec son historique Git pour conserver les ajouts du fork sans rejouer les anciennes mises à jour.
 - **Migration des anciennes installations du fork** : conservation des données et de l’historique des migrations, sans réinitialisation.
 
 **ARVIO est désormais intégré à Scrob officiel** : ce n’est plus une exclusivité de ce fork. Bingebase fonctionne dans le sens **Scrob → Bingebase**.
@@ -19,7 +19,7 @@ This fork tracks [upstream Scrob](https://github.com/ellite/scrob) and adds:
 
 - **Scheduled Bingebase history pushes** with a configurable interval, including hourly updates.
 - **Bingebase delivery tracking** with success and failure counts; manual history pushes remain available even when live scrobbling is disabled.
-- **Automatic upstream updates**: daily checks, tests before merging, and Docker publication. CRLF/LF differences are normalized during merges. Code conflicts or failed checks block publication. Upstream Git ancestry is preserved so earlier updates are not replayed.
+- **Automatic upstream updates**: daily checks, tests before merging, and Docker publication. CRLF/LF differences are normalized during merges. An unchanged upstream check completes without preparing the test environment. Code conflicts or failed checks block publication. Upstream Git ancestry is preserved so earlier updates are not replayed.
 - **Legacy fork upgrades** that preserve existing data and migration history without a reset.
 
 **ARVIO is now included in upstream Scrob** and is no longer exclusive to this fork. Bingebase synchronization is **Scrob → Bingebase** only.
