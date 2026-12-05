@@ -1,0 +1,3 @@
+# Normalize files shared with upstream before automatic three-way merges.
+backend/main.py text eol=lf
+backend/models/users.py text eol=lf
