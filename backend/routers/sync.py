@@ -5,7 +5,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, HTTPException, BackgroundTasks
 from pydantic import BaseModel, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy import text, select, update, delete, func, cast, bindparam, DateTime, literal_column
+from sqlalchemy import text, select, update, delete, func, cast, bindparam, DateTime, literal_column, and_, or_
 from sqlalchemy.orm import selectinload
 from sqlalchemy.dialects.postgresql import insert, JSONB
 
@@ -28,7 +28,7 @@ from dateutil import parser
 from models.base import MediaType, CollectionSource
 from models.global_settings import GlobalSettings
 from core import arvio, jellyfin, emby, plex, nuvio, stremio, tmdb
-from core.scrobble_threshold import reached_threshold, scrobble_threshold_for
+from core.scrobble_threshold import reached_threshold, scrobble_threshold_for, TAIL_PROGRESS_THRESHOLD
 from core.jellyfin import get_jellyfin_tmdb_id
 import core.trakt as trakt_client
 from core.enrichment import enrich_media, is_unmapped_tvdb_episode, create_media_safely, enrich_media_safely, apply_media_change_safely, enrich_episode_from_tvdb
@@ -2177,6 +2177,7 @@ async def sync_items(
     ratingkey_to_media_id: dict[str, int] | None = None,  # accumulated across calls; mutated in-place
     seen_source_ids: set[str] | None = None,  # accumulated across calls; every source_id encountered this run, used to prune deletions afterward
     push_back: dict[int, str] | None = None,  # accumulated across calls; media_id → source_id of newly collected items Scrob has watched but the server reports unwatched (#420)
+    ignore_unmatched: bool = False,  # skip items with no TMDB match silently instead of storing stubs + warnings (#551, #252)
 ) -> list[dict]:  # returns warnings
     items = _expand_multi_episode_items(items, media_type, source)
     print(f"  Syncing {len(items)} {media_type.value}s from {source.value}...")
@@ -2606,6 +2607,12 @@ async def sync_items(
                                     and bool(name)
                                 )
 
+                                if not show_id and ignore_unmatched:
+                                    # The connection asked to leave unmatched
+                                    # items out entirely: no stub, no warning.
+                                    stats["skipped"] += 1
+                                    raise Exception("Skip this item (unmatched)")  # same marker: not counted as an error
+
                                 if not (show_id or can_store_stub):
                                     skipped_warnings.append({
                                         "title": name,
@@ -2980,7 +2987,7 @@ async def _run_jellyfin_sync(user_id: int, job_id: int, movie_limit: int, show_l
                     await db.commit()
 
                     w = await sync_items(items, MediaType.movie, CollectionSource.jellyfin, db, stats, user_id, job_id, api_key=tmdb_api_key,
-                        sync_collection=conn.sync_collection, sync_watched=conn.sync_watched, sync_ratings=conn.sync_ratings,
+                        sync_collection=conn.sync_collection, sync_watched=conn.sync_watched, sync_ratings=conn.sync_ratings, ignore_unmatched=conn.ignore_unmatched,
                         new_watched_ids=_new_watched, new_ratings=_new_ratings, new_collected_ids=_new_collected, connection_id=conn.id, push_back=_push_back,
                         seen_source_ids=_seen_collection_source_ids)
                     all_warnings.extend(w)
@@ -3002,7 +3009,7 @@ async def _run_jellyfin_sync(user_id: int, job_id: int, movie_limit: int, show_l
                     print(f"    Mapping {len(series_tmdb_map)} shows to TMDB...")
                     show_map, show_id_to_tmdb = await sync_shows_batch(series_tmdb_map, db, api_key=tmdb_api_key)
                     unmatched_shows = [s for s in shows if str(s.get("Id")) not in show_map]
-                    for s in unmatched_shows:
+                    for s in ([] if conn.ignore_unmatched else unmatched_shows):
                         all_warnings.append({
                             "title": s.get("Name"),
                             "media_type": "series",
@@ -3027,7 +3034,7 @@ async def _run_jellyfin_sync(user_id: int, job_id: int, movie_limit: int, show_l
                         filtered_episodes, MediaType.episode, CollectionSource.jellyfin,
                         db, stats, user_id, job_id, show_map,
                         api_key=tmdb_api_key, show_id_to_tmdb=show_id_to_tmdb,
-                        sync_collection=conn.sync_collection, sync_watched=conn.sync_watched, sync_ratings=conn.sync_ratings,
+                        sync_collection=conn.sync_collection, sync_watched=conn.sync_watched, sync_ratings=conn.sync_ratings, ignore_unmatched=conn.ignore_unmatched,
                         new_watched_ids=_new_watched, new_ratings=_new_ratings, new_collected_ids=_new_collected, connection_id=conn.id, push_back=_push_back,
                         seen_source_ids=_seen_collection_source_ids,
                     )
@@ -3038,7 +3045,7 @@ async def _run_jellyfin_sync(user_id: int, job_id: int, movie_limit: int, show_l
                             unmatched_series_episodes, MediaType.episode, CollectionSource.jellyfin,
                             db, stats, user_id, job_id, {},
                             api_key=tmdb_api_key, show_id_to_tmdb={},
-                            sync_collection=conn.sync_collection, sync_watched=conn.sync_watched, sync_ratings=conn.sync_ratings,
+                            sync_collection=conn.sync_collection, sync_watched=conn.sync_watched, sync_ratings=conn.sync_ratings, ignore_unmatched=conn.ignore_unmatched,
                             new_watched_ids=_new_watched, new_ratings=_new_ratings, new_collected_ids=_new_collected, connection_id=conn.id, push_back=_push_back,
                             seen_source_ids=_seen_collection_source_ids,
                         )
@@ -3056,6 +3063,8 @@ async def _run_jellyfin_sync(user_id: int, job_id: int, movie_limit: int, show_l
             pushed_back = await _push_watched_back_to_source(db, user_id, conn, _push_back)
             if pushed_back:
                 print(f"Jellyfin sync job {job_id}: pushed watched state for {pushed_back} newly collected item(s).")
+
+            await _prune_obsolete_progress(db, user_id)
 
             print(f"Jellyfin sync job {job_id} completed. Stats: {stats}")
             # A pull only populates scrob's own data — it never automatically pushes to
@@ -3198,7 +3207,7 @@ async def _run_emby_sync(user_id: int, job_id: int, movie_limit: int, show_limit
                     await db.commit()
 
                     w = await sync_items(items, MediaType.movie, CollectionSource.emby, db, stats, user_id, job_id, api_key=tmdb_api_key,
-                        sync_collection=conn.sync_collection, sync_watched=conn.sync_watched, sync_ratings=conn.sync_ratings,
+                        sync_collection=conn.sync_collection, sync_watched=conn.sync_watched, sync_ratings=conn.sync_ratings, ignore_unmatched=conn.ignore_unmatched,
                         new_watched_ids=_new_watched, new_ratings=_new_ratings, new_collected_ids=_new_collected, connection_id=conn.id, push_back=_push_back,
                         seen_source_ids=_seen_collection_source_ids)
                     all_warnings.extend(w)
@@ -3222,7 +3231,7 @@ async def _run_emby_sync(user_id: int, job_id: int, movie_limit: int, show_limit
                         series_tmdb_map, db, api_key=tmdb_api_key
                     )
                     unmatched_shows = [s for s in shows if str(s.get("Id")) not in show_map]
-                    for s in unmatched_shows:
+                    for s in ([] if conn.ignore_unmatched else unmatched_shows):
                         all_warnings.append({
                             "title": s.get("Name"),
                             "media_type": "series",
@@ -3247,7 +3256,7 @@ async def _run_emby_sync(user_id: int, job_id: int, movie_limit: int, show_limit
                         filtered_episodes, MediaType.episode, CollectionSource.emby,
                         db, stats, user_id, job_id, show_map,
                         api_key=tmdb_api_key, show_id_to_tmdb=show_id_to_tmdb,
-                        sync_collection=conn.sync_collection, sync_watched=conn.sync_watched, sync_ratings=conn.sync_ratings,
+                        sync_collection=conn.sync_collection, sync_watched=conn.sync_watched, sync_ratings=conn.sync_ratings, ignore_unmatched=conn.ignore_unmatched,
                         new_watched_ids=_new_watched, new_ratings=_new_ratings, new_collected_ids=_new_collected, connection_id=conn.id, push_back=_push_back,
                         seen_source_ids=_seen_collection_source_ids,
                     )
@@ -3258,7 +3267,7 @@ async def _run_emby_sync(user_id: int, job_id: int, movie_limit: int, show_limit
                             unmatched_series_episodes, MediaType.episode, CollectionSource.emby,
                             db, stats, user_id, job_id, {},
                             api_key=tmdb_api_key, show_id_to_tmdb={},
-                            sync_collection=conn.sync_collection, sync_watched=conn.sync_watched, sync_ratings=conn.sync_ratings,
+                            sync_collection=conn.sync_collection, sync_watched=conn.sync_watched, sync_ratings=conn.sync_ratings, ignore_unmatched=conn.ignore_unmatched,
                             new_watched_ids=_new_watched, new_ratings=_new_ratings, new_collected_ids=_new_collected, connection_id=conn.id, push_back=_push_back,
                             seen_source_ids=_seen_collection_source_ids,
                         )
@@ -3276,6 +3285,8 @@ async def _run_emby_sync(user_id: int, job_id: int, movie_limit: int, show_limit
             pushed_back = await _push_watched_back_to_source(db, user_id, conn, _push_back)
             if pushed_back:
                 print(f"Emby sync job {job_id}: pushed watched state for {pushed_back} newly collected item(s).")
+
+            await _prune_obsolete_progress(db, user_id)
 
             print(f"Emby sync job {job_id} completed. Stats: {stats}")
             # A pull only populates scrob's own data — it never automatically pushes to
@@ -4019,6 +4030,22 @@ async def _reconcile_plex_watchlist(user_id: int, connection_id: int, tmdb_api_k
                 await db.rollback()
 
 
+async def _plex_token_is_scoped_users(db: AsyncSession, conn: MediaServerConnection) -> bool:
+    """Whether conn.token belongs to the Plex user named in conn.server_username,
+    so the token's own watched flags can be trusted for that user (#531).
+    Any doubt (plex.tv unreachable, unknown account) answers False, which keeps
+    the account-scoped play-history path as the only watched source."""
+    from routers.auth import _get_plex_client_identifier
+
+    try:
+        client_id = await _get_plex_client_identifier(db)
+        account = await plex.get_account(client_id, conn.token)
+    except Exception as exc:
+        logger.warning("Could not identify the owner of Plex connection %s's token: %s", conn.id, exc)
+        return False
+    return plex.account_matches_username(account, conn.server_username)
+
+
 async def _run_plex_sync(user_id: int, job_id: int, movie_limit: int, show_limit: int, connection_id: int | None = None):
     print(f"Starting Plex sync for user {user_id}, job {job_id}")
     async_session = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
@@ -4073,7 +4100,15 @@ async def _run_plex_sync(user_id: int, job_id: int, movie_limit: int, show_limit
             # filtering), so it stays the sole source of truth whenever server_username
             # is set - this only affects the redundant bulk pass, not sync_watched
             # itself, which still gates the (correct) backfill call further down.
-            plex_watched_state_is_reliable = conn.sync_watched and not conn.server_username
+            #
+            # That only matters when the token belongs to someone else, though.
+            # When it is the scoped user's own token, the bulk data is theirs, and
+            # it is the only place a title marked watched by hand in Plex shows up:
+            # marking played creates no entry in the play history (#531).
+            plex_watched_state_is_reliable = conn.sync_watched and (
+                not conn.server_username
+                or await _plex_token_is_scoped_users(db, conn)
+            )
 
             print(f"  Fetching Plex libraries...")
             libraries = await plex.get_libraries(p_url, p_token)
@@ -4168,7 +4203,7 @@ async def _run_plex_sync(user_id: int, job_id: int, movie_limit: int, show_limit
                     await db.commit()
 
                     w = await sync_items(items, MediaType.movie, CollectionSource.plex, db, stats, user_id, job_id, api_key=tmdb_api_key,
-                        sync_collection=conn.sync_collection, sync_watched=plex_watched_state_is_reliable, sync_ratings=conn.sync_ratings,
+                        sync_collection=conn.sync_collection, sync_watched=plex_watched_state_is_reliable, sync_ratings=conn.sync_ratings, ignore_unmatched=conn.ignore_unmatched,
                         new_watched_ids=_new_watched, new_ratings=_new_ratings, new_collected_ids=_new_collected, connection_id=conn.id, push_back=_push_back,
                         ratingkey_to_media_id=_plex_ratingkey_to_media, seen_source_ids=_seen_collection_source_ids)
                     all_warnings.extend(w)
@@ -4336,7 +4371,7 @@ async def _run_plex_sync(user_id: int, job_id: int, movie_limit: int, show_limit
                                 stats["errors"] += 1
 
                     unmatched_shows = [s for s in shows if str(s.get("ratingKey")) not in show_map]
-                    for s in unmatched_shows:
+                    for s in ([] if conn.ignore_unmatched else unmatched_shows):
                         all_warnings.append({
                             "title": s.get("title"),
                             "media_type": "series",
@@ -4359,7 +4394,7 @@ async def _run_plex_sync(user_id: int, job_id: int, movie_limit: int, show_limit
                         filtered_episodes, MediaType.episode, CollectionSource.plex,
                         db, stats, user_id, job_id, show_map,
                         api_key=tmdb_api_key, show_id_to_tmdb=show_id_to_tmdb,
-                        sync_collection=conn.sync_collection, sync_watched=plex_watched_state_is_reliable, sync_ratings=conn.sync_ratings,
+                        sync_collection=conn.sync_collection, sync_watched=plex_watched_state_is_reliable, sync_ratings=conn.sync_ratings, ignore_unmatched=conn.ignore_unmatched,
                         new_watched_ids=_new_watched, new_ratings=_new_ratings, new_collected_ids=_new_collected, connection_id=conn.id, push_back=_push_back,
                         ratingkey_to_media_id=_plex_ratingkey_to_media, seen_source_ids=_seen_collection_source_ids,
                     )
@@ -4370,7 +4405,7 @@ async def _run_plex_sync(user_id: int, job_id: int, movie_limit: int, show_limit
                             unmatched_series_episodes, MediaType.episode, CollectionSource.plex,
                             db, stats, user_id, job_id, {},
                             api_key=tmdb_api_key, show_id_to_tmdb={},
-                            sync_collection=conn.sync_collection, sync_watched=plex_watched_state_is_reliable, sync_ratings=conn.sync_ratings,
+                            sync_collection=conn.sync_collection, sync_watched=plex_watched_state_is_reliable, sync_ratings=conn.sync_ratings, ignore_unmatched=conn.ignore_unmatched,
                             new_watched_ids=_new_watched, new_ratings=_new_ratings, new_collected_ids=_new_collected, connection_id=conn.id, push_back=_push_back,
                             ratingkey_to_media_id=_plex_ratingkey_to_media, seen_source_ids=_seen_collection_source_ids,
                         )
@@ -4409,6 +4444,8 @@ async def _run_plex_sync(user_id: int, job_id: int, movie_limit: int, show_limit
                     stats["removed"] = len(removed_media_ids)
                     await db.commit()
                     print(f"Plex sync job {job_id}: removed {len(removed_media_ids)} item(s) no longer in Plex.")
+
+            await _prune_obsolete_progress(db, user_id)
 
             print(f"Plex sync job {job_id} completed. Stats: {stats}")
             # A pull only populates scrob's own data — it never automatically pushes to
@@ -4804,10 +4841,19 @@ async def _apply_nuvio_progress(
     await db.commit()
 
 
-# A resume position stamped within this long before a completed watch is the
-# tail of the same viewing (a client reporting its final position as it
-# finishes), not a new partial rewatch.
+# A resume position stamped within this grace window after a completed watch is
+# only pruned if its position is near the end of the media (_TAIL_PROGRESS_THRESHOLD),
+# heuristically treated as a client reporting its final position / tail out of order
+# as playback finishes.
+#
+# Limitation: this heuristic cannot distinguish a client tail report from a genuine
+# rewatch where the user immediately restarted and seeked past the threshold within
+# the grace window; such seeked rewatches will be pruned. Genuine newer rewatches
+# with progress below this threshold within the window, or any rewatch dated after
+# the grace window, are preserved.
 _OBSOLETE_PROGRESS_GRACE = timedelta(minutes=5)
+_TAIL_PROGRESS_THRESHOLD = TAIL_PROGRESS_THRESHOLD
+_GUARDED_DELETE_BATCH = 400
 
 
 async def _prune_obsolete_progress(db: AsyncSession, user_id: int) -> int:
@@ -4816,20 +4862,32 @@ async def _prune_obsolete_progress(db: AsyncSession, user_id: int) -> int:
     Nuvio/Stremio imports record an episode's intermediate position while it is
     playing and its completed watch later, so Continue Watching kept showing
     the finished episode at its old percentage. A position is obsolete when the
-    newest completed watch of the same item is not older than it. A position
-    stamped after the last completion is a genuine rewatch in progress and is
-    kept. Compared against watch events rather than the Nuvio response so it
-    holds for already-known events and when playback-progress sync is off."""
+    newest completed watch of the same item is not older than it, or when it
+    falls within a grace window after completion and has progress at or above
+    _TAIL_PROGRESS_THRESHOLD (heuristically assumed to be a client reporting its
+    final position as playback ends).
+
+    Limitation: this heuristic cannot distinguish a delayed playback tail report
+    from a genuine rewatch where the user seeked past _TAIL_PROGRESS_THRESHOLD within
+    _OBSOLETE_PROGRESS_GRACE of completion. Genuine newer rewatches with partial
+    positions below the threshold within the grace window, or any position updated
+    after the grace window, are kept."""
     progress_rows = (
         await db.execute(
-            select(PlaybackProgress.id, PlaybackProgress.media_id, PlaybackProgress.updated_at).where(
+            select(
+                PlaybackProgress.id,
+                PlaybackProgress.media_id,
+                PlaybackProgress.updated_at,
+                PlaybackProgress.progress_percent,
+                PlaybackProgress.progress_seconds,
+            ).where(
                 PlaybackProgress.user_id == user_id
             )
         )
     ).all()
     if not progress_rows:
         return 0
-    media_ids = list({media_id for _, media_id, _ in progress_rows})
+    media_ids = list({media_id for _, media_id, _, _, _ in progress_rows})
     latest_watch: dict[int, datetime] = {}
     for i in range(0, len(media_ids), _MAX_IN_PARAMS):
         result = await db.execute(
@@ -4843,18 +4901,61 @@ async def _prune_obsolete_progress(db: AsyncSession, user_id: int) -> int:
             .group_by(WatchEvent.media_id)
         )
         latest_watch.update({media_id: watched_at for media_id, watched_at in result.all()})
-    obsolete_ids = [
-        progress_id
-        for progress_id, media_id, updated_at in progress_rows
+    obsolete_entries = [
+        (progress_id, updated_at, progress_percent, progress_seconds)
+        for progress_id, media_id, updated_at, progress_percent, progress_seconds in progress_rows
         if updated_at is not None
         and media_id in latest_watch
-        and updated_at <= latest_watch[media_id] + _OBSOLETE_PROGRESS_GRACE
+        and (
+            updated_at <= latest_watch[media_id]
+            or (
+                updated_at <= latest_watch[media_id] + _OBSOLETE_PROGRESS_GRACE
+                and (progress_percent or 0.0) >= _TAIL_PROGRESS_THRESHOLD
+            )
+        )
     ]
-    for i in range(0, len(obsolete_ids), _MAX_IN_PARAMS):
-        await db.execute(delete(PlaybackProgress).where(PlaybackProgress.id.in_(obsolete_ids[i : i + _MAX_IN_PARAMS])))
-    if obsolete_ids:
+    if not obsolete_entries:
+        return 0
+
+    deleted_count = 0
+    # Guarded deletion: prevent data loss if a concurrent transaction updated the row
+    # (e.g. to a newer genuine rewatch position, or a source sync like Nuvio/ARVIO writing
+    # updated progress with a retained or source-provided timestamp) between our read and delete.
+    # By guarding on all observed mutable fields:
+    # (PlaybackProgress.id == pid, PlaybackProgress.updated_at == obs_ts,
+    #  PlaybackProgress.progress_percent == obs_pct, PlaybackProgress.progress_seconds == obs_sec),
+    # any row modified since observation is preserved.
+    for i in range(0, len(obsolete_entries), _GUARDED_DELETE_BATCH):
+        batch = obsolete_entries[i : i + _GUARDED_DELETE_BATCH]
+        clauses = []
+        for pid, obs_ts, obs_pct, obs_sec in batch:
+            conds = [PlaybackProgress.id == pid]
+            if obs_ts is None:
+                conds.append(PlaybackProgress.updated_at.is_(None))
+            else:
+                conds.append(PlaybackProgress.updated_at == obs_ts)
+            if obs_pct is None:
+                conds.append(PlaybackProgress.progress_percent.is_(None))
+            else:
+                conds.append(PlaybackProgress.progress_percent == obs_pct)
+            if obs_sec is None:
+                conds.append(PlaybackProgress.progress_seconds.is_(None))
+            else:
+                conds.append(PlaybackProgress.progress_seconds == obs_sec)
+            clauses.append(and_(*conds))
+        guard = or_(*clauses) if len(clauses) > 1 else clauses[0]
+        res = await db.execute(
+            delete(PlaybackProgress).where(
+                PlaybackProgress.user_id == user_id,
+                guard,
+            )
+        )
+        if res.rowcount is not None and res.rowcount >= 0:
+            deleted_count += res.rowcount
+
+    if deleted_count > 0:
         await db.commit()
-    return len(obsolete_ids)
+    return deleted_count
 
 
 async def run_nuvio_sync(
@@ -6465,6 +6566,8 @@ async def _run_arvio_sync(
                             .values(processed_items=processed, updated_at=func.now())
                         )
                         await db.commit()
+
+            await _prune_obsolete_progress(db, user_id)
 
             await db.execute(
                 update(SyncJob)

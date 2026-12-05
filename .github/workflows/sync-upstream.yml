@@ -40,7 +40,7 @@ jobs:
           fi
           echo 'changed=true' >> "$GITHUB_OUTPUT"
           git switch -c sync/scrob-officiel
-          git merge --no-edit upstream/main
+          git merge -Xrenormalize --no-edit upstream/main
           git describe --tags --match 'upstream/*' --abbrev=0 upstream/main | sed 's#^upstream/v##' > UPSTREAM_VERSION
           git add UPSTREAM_VERSION
           git diff --cached --quiet || git commit -m 'Actualise la version officielle suivie'
