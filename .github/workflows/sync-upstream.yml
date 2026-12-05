@@ -25,9 +25,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          python-version: "3.12"
       - name: Intégrer la branche officielle
         id: merge
         run: |
@@ -46,6 +43,10 @@ jobs:
           git describe --tags --match 'upstream/*' --abbrev=0 upstream/main | sed 's#^upstream/v##' > UPSTREAM_VERSION
           git add UPSTREAM_VERSION
           git diff --cached --quiet || git commit -m 'Actualise la version officielle suivie'
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.merge.outputs.changed == 'true'
+        with:
+          python-version: "3.12"
       - name: Valider avant publication
         if: steps.merge.outputs.changed == 'true'
         run: bash scripts/check-fork.sh
