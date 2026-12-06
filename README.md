@@ -4,6 +4,7 @@
 
 Ce fork suit [Scrob officiel](https://github.com/ellite/scrob) et y ajoute :
 
+- **Ajout direct à SeerrCatalog** : films et séries ajoutés au catalogue personnel associé, pour Stremio et Ether-Remix, sans passer par les validations Seerr.
 - **Demandes Seerr** : films et séries depuis Scrob Web et Scrobr Android/iOS, avec les permissions et validations des comptes Seerr associés.
 - **Historique Bingebase automatique** : envoi périodique avec un intervalle configurable, notamment toutes les heures.
 - **Suivi des envois Bingebase** : comptage des réussites et des échecs ; envoi manuel de l’historique possible même lorsque le scrobbling en direct est désactivé.
@@ -18,6 +19,7 @@ Image Docker du fork : `ghcr.io/aerya/scrob-arvio:latest`. Version officielle su
 
 This fork tracks [upstream Scrob](https://github.com/ellite/scrob) and adds:
 
+- **Direct SeerrCatalog additions**: movies and TV shows go to the mapped personal catalog for Stremio and Ether-Remix, without Seerr approvals.
 - **Seerr requests** for movies and TV shows from Scrob Web and Scrobr Android/iOS, using mapped Seerr accounts and their permissions and approval rules.
 - **Scheduled Bingebase history pushes** with a configurable interval, including hourly updates.
 - **Bingebase delivery tracking** with success and failure counts; manual history pushes remain available even when live scrobbling is disabled.
@@ -28,7 +30,50 @@ This fork tracks [upstream Scrob](https://github.com/ellite/scrob) and adds:
 
 Fork Docker image: `ghcr.io/aerya/scrob-arvio:latest`. Tracked upstream version: [`UPSTREAM_VERSION`](UPSTREAM_VERSION). Back up PostgreSQL before upgrading.
 
+## Connecteurs de demandes / Request connectors
+
+![Gestionnaires de médias / Media managers](docs/screenshots/media-managers.png)
+
+| Destination | Parcours / Flow | Validation / Approval |
+| --- | --- | --- |
+| Seerr | Scrob → Seerr → services configurés / configured services | Permissions, quotas et validations Seerr / Seerr permissions, quotas and approvals |
+| SeerrCatalog | Scrob → catalogue personnel SeerrCatalog / personal SeerrCatalog catalog | Ajout direct sans validation Seerr / Direct addition without Seerr approval |
+
+Une seule de ces destinations peut être active. Pour changer, désactivez la destination actuelle et enregistrez avant d’activer l’autre. Sans compte associé, un utilisateur ne peut pas demander de média. L’écran administratif des demandes conserve la file locale Radarr/Sonarr.
+
+Only one of these destinations can be active. To switch, disable and save the current destination before enabling the other. Users without an account mapping cannot request media. The admin Requests screen retains the local Radarr/Sonarr queue.
+
+## Configuration SeerrCatalog
+
+Le connecteur utilise [SeerrCatalog](https://github.com/Aerya/Stremio-Seerr-Catalog), qui fournit des catalogues personnels à Stremio et [Ether-Remix](https://github.com/Remix-Media/Ether-Remix).
+
+1. Mettez à jour SeerrCatalog puis Scrob Arvio. Dans SeerrCatalog, configurez TMDB et créez le compte qui recevra les médias.
+2. Dans **SeerrCatalog → Paramètres → Connexion à Scrob**, copiez l’adresse de base et la clé API de **SeerrCatalog**.
+3. Dans **Scrob → Connexions → Gestionnaires de médias → SeerrCatalog**, collez ces valeurs. L’adresse doit être accessible depuis le serveur Scrob, sans `/radarr`, `/sonarr`, `/user/...` ni chemin d’API ajouté.
+4. Cliquez sur **Tester et récupérer**, puis choisissez le compte SeerrCatalog correspondant à chaque utilisateur Scrob. Les noms peuvent être différents.
+5. Activez **Ajouter directement à SeerrCatalog**, puis **Enregistrer les modifications**. Si Seerr est actif, désactivez-le et enregistrez d’abord.
+6. Utilisez le bouton de demande sur une fiche film ou série dans Scrob Web ou un client compatible tel que [Scrobr iOS](https://github.com/Aerya/scrobr).
+
+Le test ne sauvegarde rien et n’ajoute aucun média. La clé reste côté serveur ; un champ vide conserve la clé enregistrée pour la même adresse. Un changement d’adresse exige de saisir la clé. Les films et séries entières sont ajoutés au catalogue associé : cela ne garantit pas la disponibilité immédiate des sources. Les demandes par saison et les titres identifiés uniquement par TVDB ne sont pas pris en charge. Aucun échec ne provoque d’envoi vers une autre destination. Le partage et la recherche Ether-Remix se configurent séparément.
+
+![Connecteur SeerrCatalog dans Scrob](docs/screenshots/seerrcatalog-connection.png)
+
+![Adresse et clé dans SeerrCatalog](docs/screenshots/seerrcatalog-settings.png)
+
+## SeerrCatalog setup
+
+1. Update SeerrCatalog, then Scrob Arvio. Configure TMDB and create the target account in SeerrCatalog.
+2. Copy the base URL and **SeerrCatalog** API key from **SeerrCatalog → Settings → Connect to Scrob**.
+3. Paste them under **Scrob → Connections → Media Managers → SeerrCatalog**. The URL must be reachable from the Scrob server, without `/radarr`, `/sonarr`, `/user/...` or an appended API path.
+4. Click **Test and retrieve**, then select the SeerrCatalog account for each Scrob user. Account names may differ.
+5. Enable direct additions and save. If Seerr is enabled, disable and save it first.
+6. Request a movie or TV show from Scrob Web or a compatible client, including [Scrobr iOS](https://github.com/Aerya/scrobr).
+
+Testing neither saves settings nor adds media. Keys stay on the server; leaving the key blank retains it for the same URL. Changing the URL requires entering the key. Whole movies and series are added to the mapped catalog without Seerr approvals; catalog membership does not guarantee source availability. Partial seasons and TVDB-only titles are unsupported. Failures never fall back to another destination. Ether-Remix sharing and search settings remain independent.
+
 ## Configuration Seerr
+
+![Connecteur Seerr dans Scrob](docs/screenshots/seerr-connection.png)
 
 Dans **Connexions → Gestionnaires de médias → Seerr**, activer les demandes, renseigner l’adresse de base du serveur Seerr (sans `/api/v1`) et sa clé API, puis cliquer sur **Tester et récupérer** et choisir le compte Seerr par son nom pour chaque compte Scrob. Les noms Scrob et Seerr peuvent être différents. Le test lit les comptes sans enregistrer les réglages ni créer de demande. Pour tester une nouvelle adresse, saisir sa clé API ; une clé enregistrée n’est réutilisée que pour la même adresse. L’enregistrement vérifie les comptes associés ; laisser le champ de clé vide conserve la clé existante. Les utilisateurs sans association ne peuvent pas demander de médias. Seul un administrateur Scrob peut modifier ces réglages.
 
@@ -38,7 +83,14 @@ La clé API reste sur le serveur et n’est jamais renvoyée aux clients. Scrob 
 
 L’écran administratif **Requests** de Scrob/Scrobr reste la file des demandes Radarr/Sonarr internes à Scrob. Les demandes envoyées à Seerr se consultent et se valident dans Seerr. La présence d’une demande ou son approbation ne signifie pas que le média est déjà disponible dans SeerrCatalog. Une panne ou un refus Seerr ne déclenche aucun envoi de remplacement à Radarr/Sonarr. Désactiver Seerr rétablit le fonctionnement Radarr/Sonarr habituel.
 
-Le fork publie l’image `ghcr.io/aerya/scrob-arvio:latest` (amd64/arm64). Elle utilise les mêmes variables, volumes et PostgreSQL que Scrob ; la migration ajoute uniquement les réglages Seerr. Sauvegarder la base avant toute mise à jour. Pour revenir à une image amont, désactiver Seerr avant le retour ; les colonnes ajoutées peuvent rester en base. Aucune activation ni association de compte n’est effectuée automatiquement.
+Le fork publie l’image `ghcr.io/aerya/scrob-arvio:latest` (amd64/arm64). Elle utilise les mêmes variables, volumes et PostgreSQL que Scrob ; les migrations ajoutent les réglages Seerr et SeerrCatalog. Sauvegarder la base avant toute mise à jour. Pour revenir à une image amont, désactiver Seerr et SeerrCatalog avant le retour ; les colonnes ajoutées peuvent rester en base. Aucune activation ni association de compte n’est effectuée automatiquement.
+
+
+## Seerr setup
+
+Under **Connections → Media Managers → Seerr**, enter the Seerr base URL (without `/api/v1`) and its API key. Use **Test and retrieve**, select a Seerr account for each Scrob user, enable requests and save. If SeerrCatalog is active, disable and save it first. Testing does not save settings or submit a request. Keys remain on the server and must be entered again if the URL changes.
+
+Scrob Web and compatible clients submit requests using the mapped Seerr identity. Seerr applies its permissions, quotas and approvals, then uses its configured services. Scrob does not configure the connection between Seerr and those services. Manage these requests in Seerr; the Scrob admin Requests screen retains its local Radarr/Sonarr queue. Disable both optional connectors to return to the usual Radarr/Sonarr flow.
 
 
 ---
