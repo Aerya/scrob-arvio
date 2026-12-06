@@ -22,3 +22,8 @@ test "$(docker exec "$name" psql -U postgres -d legacy -Atc "SELECT count(*) FRO
 docker exec "$name" createdb -U postgres fresh
 migrate fresh '.venv/bin/python -m migrations.legacy_arvio && .venv/bin/python -m alembic upgrade head'
 test "$(docker exec "$name" psql -U postgres -d fresh -Atc "SELECT count(*) FROM information_schema.columns WHERE table_name='user_settings' AND column_name='bingebase_auto_push_interval'")" = 1
+
+# Seerr settings must be added to both legacy and fresh databases.
+for database in legacy fresh; do
+  test "$(docker exec "$name" psql -U postgres -d "$database" -Atc "SELECT count(*) FROM information_schema.columns WHERE table_name='global_settings' AND column_name IN ('seerr_enabled', 'seerr_url', 'seerr_token', 'seerr_users')")" = 4
+done

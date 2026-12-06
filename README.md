@@ -4,6 +4,7 @@
 
 Ce fork suit [Scrob officiel](https://github.com/ellite/scrob) et y ajoute :
 
+- **Demandes Seerr** : films et séries depuis Scrob Web et Scrobr Android/iOS, avec les permissions et validations des comptes Seerr associés.
 - **Historique Bingebase automatique** : envoi périodique avec un intervalle configurable, notamment toutes les heures.
 - **Suivi des envois Bingebase** : comptage des réussites et des échecs ; envoi manuel de l’historique possible même lorsque le scrobbling en direct est désactivé.
 - **Mises à jour officielles automatiques** : vérification quotidienne, tests avant fusion et publication Docker. Les différences CRLF/LF sont normalisées lors des fusions. Une vérification sans changement se termine sans préparer l’environnement de tests. Un conflit de code ou un contrôle en échec bloque la publication. La branche officielle est intégrée avec son historique Git pour conserver les ajouts du fork sans rejouer les anciennes mises à jour.
@@ -17,6 +18,7 @@ Image Docker du fork : `ghcr.io/aerya/scrob-arvio:latest`. Version officielle su
 
 This fork tracks [upstream Scrob](https://github.com/ellite/scrob) and adds:
 
+- **Seerr requests** for movies and TV shows from Scrob Web and Scrobr Android/iOS, using mapped Seerr accounts and their permissions and approval rules.
 - **Scheduled Bingebase history pushes** with a configurable interval, including hourly updates.
 - **Bingebase delivery tracking** with success and failure counts; manual history pushes remain available even when live scrobbling is disabled.
 - **Automatic upstream updates**: daily checks, tests before merging, and Docker publication. CRLF/LF differences are normalized during merges. An unchanged upstream check completes without preparing the test environment. Code conflicts or failed checks block publication. Upstream Git ancestry is preserved so earlier updates are not replayed.
@@ -25,6 +27,19 @@ This fork tracks [upstream Scrob](https://github.com/ellite/scrob) and adds:
 **ARVIO is now included in upstream Scrob** and is no longer exclusive to this fork. Bingebase synchronization is **Scrob → Bingebase** only.
 
 Fork Docker image: `ghcr.io/aerya/scrob-arvio:latest`. Tracked upstream version: [`UPSTREAM_VERSION`](UPSTREAM_VERSION). Back up PostgreSQL before upgrading.
+
+## Configuration Seerr
+
+Dans **Admin → Seerr**, activer les demandes, renseigner l’adresse de base du serveur Seerr (sans `/api/v1`) et sa clé API, puis associer chaque utilisateur Scrob à l’identifiant de son compte Seerr. L’identifiant se trouve dans l’adresse de son profil Seerr. L’enregistrement vérifie les comptes associés ; laisser le champ de clé vide conserve la clé existante. Les utilisateurs sans association ne peuvent pas demander de médias. Seul un administrateur Scrob peut modifier ces réglages.
+
+Les boutons de demande des fiches films et séries de Scrob Web et des clients compatibles, notamment Scrobr Android/iOS, passent alors par **Scrob → Seerr → les services configurés dans Seerr**. Pour SeerrCatalog, conserver dans Seerr les services compatibles Radarr/Sonarr déjà configurés : aucune modification de SeerrCatalog n’est nécessaire. Le bouton séries de Scrobr a été intégré via [la PR amont #20](https://github.com/driftywinds/scrobr/pull/20).
+
+La clé API reste sur le serveur et n’est jamais renvoyée aux clients. Scrob agit avec le compte Seerr associé : permissions, quotas, validations et configuration des services sont ceux de Seerr. Les demandes approuvées ou en attente sont confirmées au client ; les doublons sont signalés. Les séries demandent par défaut toutes les saisons disponibles dans Seerr, hors épisodes spéciaux selon sa configuration ; l’API accepte aussi une sélection de saisons. Les séries connues seulement par un identifiant TVDB ne sont pas prises en charge par ce connecteur.
+
+L’écran administratif **Requests** de Scrob/Scrobr reste la file des demandes Radarr/Sonarr internes à Scrob. Les demandes envoyées à Seerr se consultent et se valident dans Seerr. La présence d’une demande ou son approbation ne signifie pas que le média est déjà disponible dans SeerrCatalog. Une panne ou un refus Seerr ne déclenche aucun envoi de remplacement à Radarr/Sonarr. Désactiver Seerr rétablit le fonctionnement Radarr/Sonarr habituel.
+
+Le fork publie l’image `ghcr.io/aerya/scrob-arvio:latest` (amd64/arm64). Elle utilise les mêmes variables, volumes et PostgreSQL que Scrob ; la migration ajoute uniquement les réglages Seerr. Sauvegarder la base avant toute mise à jour. Pour revenir à une image amont, désactiver Seerr avant le retour ; les colonnes ajoutées peuvent rester en base. Aucune activation ni association de compte n’est effectuée automatiquement.
+
 
 ---
 
