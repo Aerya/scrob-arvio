@@ -197,33 +197,7 @@ const adminCount = users.filter((u: AdminUser) => u.is_admin).length;
           </div>
         </div>
 
-        <section class="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 space-y-4">
-          <h2 class="font-semibold text-lg">Seerr</h2>
-          <label class="flex items-center gap-3">
-            <input type="checkbox" name="seerr_enabled" value="true" checked={globalSettings.seerr_enabled} />
-            <span>{m.admin_seerr_enable()}</span>
-          </label>
-          <p class="text-sm text-zinc-400">{m.admin_seerr_help()}</p>
-          <div class="grid gap-4 md:grid-cols-2">
-            <label class="space-y-2"><span>{m.admin_seerr_url()}</span>
-              <input type="url" name="seerr_url" value={globalSettings.seerr_url ?? ""} placeholder="http://seerr:5055" class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2" />
-            </label>
-            <label class="space-y-2"><span>{m.admin_seerr_key()}</span>
-              <input type="password" name="seerr_token" autocomplete="new-password" class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2" />
-              <p class="text-xs text-zinc-400">{m.admin_seerr_key_help()}</p>
-            </label>
-          </div>
-          <h3 class="font-medium">{m.admin_seerr_accounts()}</h3>
-          <p class="text-sm text-zinc-400">{m.admin_seerr_accounts_help()}</p>
-          <div class="grid gap-3 md:grid-cols-2">
-            {users.map((account) => (
-              <label class="flex items-center justify-between gap-3 border border-zinc-800 rounded-lg p-3">
-                <span class="min-w-0 break-words">{account.username}</span>
-                <input type="number" min="1" step="1" data-seerr-user={account.id} aria-label={`${account.username} — ${m.admin_seerr_user_id()}`} value={globalSettings.seerr_users?.[String(account.id)] ?? ""} placeholder="ID" class="w-24 shrink-0 bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2" />
-              </label>
-            ))}
-          </div>
-        </section>
+
 
         <!-- Radarr -->
         <div class="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
@@ -1159,15 +1133,6 @@ const adminCount = users.filter((u: AdminUser) => u.is_admin).length;
       const v = ((fd.get(f) as string) ?? '').trim();
       body[f] = v ? parseInt(v) : null;
     }
-    body['seerr_enabled'] = fd.get('seerr_enabled') === 'true';
-    body['seerr_url'] = String(fd.get('seerr_url') ?? '').trim() || null;
-    const seerrKey = String(fd.get('seerr_token') ?? '').trim();
-    if (seerrKey) body['seerr_token'] = seerrKey;
-    const seerrUsers: Record<string, number> = {};
-    document.querySelectorAll<HTMLInputElement>('[data-seerr-user]').forEach((input) => {
-      if (input.value) seerrUsers[input.dataset.seerrUser!] = Number(input.value);
-    });
-    body['seerr_users'] = seerrUsers;
     body['sonarr_season_folder']      = fd.get('sonarr_season_folder') === 'true';
     body['radarr_require_approval']   = fd.get('radarr_require_approval') === 'true';
     body['sonarr_require_approval']   = fd.get('sonarr_require_approval') === 'true';
@@ -1187,7 +1152,6 @@ const adminCount = users.filter((u: AdminUser) => u.is_admin).length;
         body: JSON.stringify(body),
       });
       if (!res.ok) throw new Error((await res.json()).detail || m.common_save_failed());
-      (form.elements.namedItem('seerr_token') as HTMLInputElement).value = '';
       showMessage(m.admin_settings_saved());
     } catch (err: unknown) {
       showMessage(err instanceof Error ? err.message : m.common_save_failed(), 'error');

@@ -2443,5 +2443,6 @@
   "admin_seerr_accounts": "Comptes Seerr associés",
   "admin_seerr_accounts_help": "Renseigner l’identifiant Seerr présent dans l’adresse du profil utilisateur. Laisser vide pour désactiver les demandes de cet utilisateur Scrob. Chaque compte ne peut être associé qu’une fois.",
   "admin_seerr_user_id": "Identifiant utilisateur Seerr",
-  "request_in_seerr": "Déjà demandé ou disponible dans Seerr"
+  "request_in_seerr": "Déjà demandé ou disponible dans Seerr",
+  "conn_seerr_admin_managed": "Cette connexion est gérée par votre administrateur. Demandez-lui d’activer Seerr et d’associer votre compte Scrob."
 }
