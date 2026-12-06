@@ -170,6 +170,12 @@ async def update_global_settings(
         if field in update_data and update_data[field]:
             update_data[field] = await validate_service_url(update_data[field], label)
 
+    for provider in ("seerr", "seerrcatalog"):
+        url_field, key_field = f"{provider}_url", f"{provider}_token"
+        old_url = (getattr(gs, url_field, None) or "").rstrip("/")
+        if url_field in update_data and update_data[url_field] and update_data[url_field].rstrip("/") != old_url and getattr(gs, key_field, None) and not update_data.get(key_field):
+            raise HTTPException(422, "Enter the API key when changing the request service URL")
+
     # NULL/empty is meaningful here (it means aired order, the historical
     # behaviour), so only a value that is actually set gets validated. Stored
     # normalised so every reader compares order keys.
