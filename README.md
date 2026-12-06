@@ -30,7 +30,7 @@ Fork Docker image: `ghcr.io/aerya/scrob-arvio:latest`. Tracked upstream version:
 
 ## Configuration Seerr
 
-Dans **Admin → Seerr**, activer les demandes, renseigner l’adresse de base du serveur Seerr (sans `/api/v1`) et sa clé API, puis associer chaque utilisateur Scrob à l’identifiant de son compte Seerr. L’identifiant se trouve dans l’adresse de son profil Seerr. L’enregistrement vérifie les comptes associés ; laisser le champ de clé vide conserve la clé existante. Les utilisateurs sans association ne peuvent pas demander de médias. Seul un administrateur Scrob peut modifier ces réglages.
+Dans **Connexions → Gestionnaires de médias → Seerr**, activer les demandes, renseigner l’adresse de base du serveur Seerr (sans `/api/v1`) et sa clé API, puis associer chaque utilisateur Scrob à l’identifiant de son compte Seerr. L’identifiant se trouve dans l’adresse de son profil Seerr. L’enregistrement vérifie les comptes associés ; laisser le champ de clé vide conserve la clé existante. Les utilisateurs sans association ne peuvent pas demander de médias. Seul un administrateur Scrob peut modifier ces réglages.
 
 Les boutons de demande des fiches films et séries de Scrob Web et des clients compatibles, notamment Scrobr Android/iOS, passent alors par **Scrob → Seerr → les services configurés dans Seerr**. Pour SeerrCatalog, conserver dans Seerr les services compatibles Radarr/Sonarr déjà configurés : aucune modification de SeerrCatalog n’est nécessaire. Le bouton séries de Scrobr a été intégré via [la PR amont #20](https://github.com/driftywinds/scrobr/pull/20).
 
