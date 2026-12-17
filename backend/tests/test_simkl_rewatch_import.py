@@ -33,10 +33,10 @@ class RewatchImportTests(unittest.IsolatedAsyncioTestCase):
             "include_all_episodes": "yes",
         })
 
-    async def _import(self, payload, existing=None):
+    async def _import(self, payload, existing=None, *, get_pauses=None, watched=True):
         settings = SimpleNamespace(
             simkl_access_token="token", simkl_client_id="client", tmdb_api_key=None,
-            simkl_sync_watched=True, simkl_sync_ratings=False,
+            simkl_sync_watched=watched, simkl_sync_ratings=False,
             simkl_sync_lists=False, simkl_sync_dropped=False,
         )
         db = MagicMock()
@@ -73,6 +73,7 @@ class RewatchImportTests(unittest.IsolatedAsyncioTestCase):
                 "record_rewatch_progress": progress,
             }.items():
                 stack.enter_context(patch.object(router, name, replacement))
+            stack.enter_context(patch.object(router.simkl_client, "get_playbacks", get_pauses or AsyncMock(return_value=[])))
             stack.enter_context(patch.object(router.simkl_client, "get_all_items", AsyncMock(return_value=payload)))
             stack.enter_context(patch("routers.sync._raise_if_cancelled", AsyncMock()))
             await router.run_simkl_sync(1, 1)
@@ -82,6 +83,17 @@ class RewatchImportTests(unittest.IsolatedAsyncioTestCase):
         events = [event for event in added if isinstance(event, WatchEvent)]
         self.assertEqual(progress.await_count, sum(event.media_id == 2 for event in events))
         return events, times
+
+    async def test_playbacks_follow_history_setting_and_isolate_errors(self):
+        pauses = AsyncMock(return_value=[{}, {}])
+        with patch.object(router, "_import_playback", AsyncMock(side_effect=[ValueError(), True])) as merge:
+            await self._import({}, get_pauses=pauses, watched=False)
+            pauses.assert_not_awaited()
+            events, _ = await self._import({}, get_pauses=pauses)
+            pauses.assert_awaited_once_with("client", "token")
+            self.assertEqual(merge.await_count, 2)
+            self.assertEqual(events, [])
+        await self._import({}, get_pauses=AsyncMock(side_effect=httpx.ReadTimeout("timeout")))
 
     async def test_movie_rewatches_dedup_and_repeat_sync(self):
         dates = ["2026-01-01T12:00:00Z", "2026-01-02T12:00:00Z",

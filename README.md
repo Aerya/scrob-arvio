@@ -4,6 +4,7 @@
 
 Ce fork suit [Scrob officiel](https://github.com/ellite/scrob) et y ajoute :
 
+- **Reprise SIMKL** — Activez l’import de l’historique dans SIMKL → Scrob. Les synchronisations manuelles et automatiques récupèrent aussi les pauses des films et épisodes identifiables via TMDB. Scrob conserve le pourcentage et estime les secondes si la durée est connue. Les reprises locales plus récentes et les lectures terminées après la pause sont préservées. Une pause seule ne marque rien comme vu.
 - **Ajout direct à SeerrCatalog** : films et séries ajoutés au catalogue personnel associé, pour Stremio et Ether-Remix, sans passer par les validations Seerr.
 - **Demandes Seerr** : films et séries depuis Scrob Web et Scrobr Android/iOS, avec les permissions et validations des comptes Seerr associés.
 - **Historique Bingebase automatique** : envoi périodique avec un intervalle configurable, notamment toutes les heures.
@@ -19,6 +20,7 @@ Image Docker du fork : `ghcr.io/aerya/scrob-arvio:latest`. Version officielle su
 
 This fork tracks [upstream Scrob](https://github.com/ellite/scrob) and adds:
 
+- **SIMKL resume points** — Enable watched history under SIMKL → Scrob. Manual and scheduled pulls also fetch pauses for movies and episodes matched via TMDB. Scrob stores the percentage and estimates seconds when runtime is available. Newer local positions and subsequent completions take precedence. A pause alone never marks a title as watched.
 - **Direct SeerrCatalog additions**: movies and TV shows go to the mapped personal catalog for Stremio and Ether-Remix, without Seerr approvals.
 - **Seerr requests** for movies and TV shows from Scrob Web and Scrobr Android/iOS, using mapped Seerr accounts and their permissions and approval rules.
 - **Scheduled Bingebase history pushes** with a configurable interval, including hourly updates.
@@ -641,7 +643,7 @@ Scrob signs in with Simkl's AUTH V2 device flow through its own Simkl app, and r
 
 | Direction | Setting | Behavior |
 |---|---|---|
-| Simkl → Scrob | **Watched history** | Imports watched movies and episodes. |
+| Simkl → Scrob | **Watched history** | Imports watched movies and episodes plus [saved SIMKL playback positions](https://api.simkl.org/api-reference/playback). |
 | Simkl → Scrob | **Ratings** | Imports ratings. |
 | Simkl → Scrob | **Lists / Watchlist** | Syncs "plan to watch" items into the [Watchlist](#watchlist): new ones are added, ones removed on Simkl are removed. |
 | Simkl → Scrob | **Dropped shows** | Marks shows you dropped on Simkl as dropped in Scrob. Only shows Scrob already knows are marked, and a show un-dropped on Simkl is not un-dropped in Scrob. Off by default. |

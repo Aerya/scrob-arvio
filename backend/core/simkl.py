@@ -732,3 +732,18 @@ async def stop_scrobble_episode(
             headers=_headers(client_id, access_token),
         )
         resp.raise_for_status()
+
+
+async def get_playbacks(client_id: str, access_token: str) -> list[dict]:
+    """Fetch saved pauses, excluding those superseded by completed plays."""
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        response = await client.get(
+            f"{SIMKL_BASE}/sync/playback",
+            params={"hide_watched": "true"},
+            headers=_headers(client_id, access_token),
+        )
+        response.raise_for_status()
+        items = response.json()
+        if not isinstance(items, list):
+            raise ValueError("Invalid Simkl playback response")
+        return items
