@@ -14,7 +14,10 @@ from datetime import datetime, timezone
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert
+from models.playback_progress import PlaybackProgress
+from models.playback_session import PlaybackSession
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from core import simkl as simkl_client
@@ -390,6 +393,63 @@ def _simkl_rating_value(item: dict) -> float | None:
 
 # ── Background sync job ───────────────────────────────────────────────────────
 
+async def _import_playback(db: AsyncSession, user_id: int, item: dict, api_key: str | None) -> bool:
+    """Merge a SIMKL pause without creating history or triggering live scrobbles."""
+    paused = _parse_watched_at(item.get("paused_at"))
+    percent = item.get("progress")
+    if (not paused or paused > utcnow() or type(percent) not in (int, float)
+            or not 0 < percent < 100):
+        return False
+
+    kind = item.get("type")
+    if kind not in ("movie", "episode"):
+        return False
+    data = item.get("movie" if kind == "movie" else "show") or {}
+    tmdb_id = coerce_id((data.get("ids") or {}).get("tmdb"))
+    if not tmdb_id:
+        return False
+    if kind == "movie":
+        media = await _get_or_create_movie_media(db, tmdb_id, data.get("title", ""), api_key)
+    else:
+        ep = item.get("episode") or {}
+        season, number = ep.get("season"), ep.get("number")
+        if type(season) is not int or season < 0 or type(number) is not int or number < 1:
+            return False
+        show = await _get_or_create_show(db, tmdb_id, data.get("title", ""), api_key)
+        if not show:
+            return False
+        media = await _get_or_create_episode_media(db, show.id, tmdb_id, season, number, api_key)
+    if not media:
+        return False
+
+    # A later completion supersedes a pause. A later pause can be a rewatch.
+    completed = select(WatchEvent.id).where(
+        WatchEvent.user_id == user_id, WatchEvent.media_id == media.id,
+        WatchEvent.completed.is_(True),
+        func.coalesce(WatchEvent.watched_at, WatchEvent.created_at) >= paused,
+    ).exists()
+    active = select(PlaybackSession.id).where(
+        PlaybackSession.user_id == user_id, PlaybackSession.media_id == media.id,
+        PlaybackSession.updated_at >= paused,
+    ).exists()
+    if await db.scalar(select(completed | active)):
+        return False
+
+    ratio = percent / 100
+    stmt = insert(PlaybackProgress).values(
+        user_id=user_id, media_id=media.id, updated_at=paused,
+        progress_percent=ratio, progress_seconds=round(max(media.runtime or 0, 0) * 60 * ratio),
+    )
+    # Compare in the write itself so a concurrent webhook wins when newer.
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[PlaybackProgress.user_id, PlaybackProgress.media_id],
+        set_={field: stmt.excluded[field] for field in
+              ("progress_percent", "progress_seconds", "updated_at")},
+        where=PlaybackProgress.updated_at < stmt.excluded.updated_at,
+    ).returning(PlaybackProgress.id)
+    return (await db.scalar(stmt)) is not None
+
+
 async def run_simkl_sync(user_id: int, job_id: int) -> None:
     from routers.sync import SyncCancelled, _raise_if_cancelled, _short_error
     print(f"Starting Simkl sync for user {user_id}, job {job_id}")
@@ -554,6 +614,25 @@ async def run_simkl_sync(user_id: int, job_id: int) -> None:
                 await db.commit()
                 await _raise_if_cancelled(db, job_id)
 
+                stats["playbacks"] = 0
+                try:
+                    pauses = await simkl_client.get_playbacks(client_id, access_token)
+                except (httpx.HTTPError, ValueError) as exc:
+                    logger.warning("Simkl playback fetch failed (%s)", type(exc).__name__)
+                    stats["errors"] += 1
+                    pauses = []
+                for index, pause in enumerate(pauses):
+                    if index % 50 == 0:
+                        await _raise_if_cancelled(db, job_id)
+                    try:
+                        async with db.begin_nested():
+                            changed = await _import_playback(db, user_id, pause, api_key)
+                        stats["playbacks" if changed else "skipped"] += 1
+                    except Exception as exc:
+                        logger.warning("Simkl playback skipped (%s)", type(exc).__name__)
+                        stats["errors"] += 1
+                await db.commit()
+
             # ── Ratings ───────────────────────────────────────────────────────
             if settings.simkl_sync_ratings:
                 print("  Fetching ratings from Simkl…")
@@ -671,6 +750,7 @@ async def run_simkl_sync(user_id: int, job_id: int) -> None:
 
             print(
                 f"Simkl sync job {job_id} completed. "
+                f"Playbacks: {stats.get('playbacks', 0)} updated. "
                 f"Movies: {stats['movies']} new. "
                 f"Episodes: {stats['episodes']} new. "
                 f"Ratings: {stats['ratings']} new. "
